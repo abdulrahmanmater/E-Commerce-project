@@ -1,0 +1,58 @@
+# 4. Target Architecture and Component Responsibilities
+
+Layering stays one-way: `routes → controllers → services → (domain rules, repositories, provider port)` with `withTransaction(pool, fn)` wrapping `BEGIN/COMMIT/ROLLBACK` and local timeouts. Domain modules are pure; repositories execute parameterised SQL and accept `PoolClient` for mutations; services own transaction boundaries, lock order, idempotency and provider orchestration; the Paymob adapter is the only Paymob-aware code.
+
+| Component | Owns | Must not |
+|---|---|---|
+| Checkout service | Product lock/availability, order/item snapshots in cents, payment obligation and reservations in one transaction; dual-write legacy/cents fields while they exist | Call Paymob; decrement stock; write only one price field |
+| Initiation service | Mandatory-key claim, attempt creation/claim/lease, provider create-intention call, deterministic replay/conflict, `UNKNOWN` on ambiguity; read-only active-attempt retrieval | Create a second provider session while one is active/unknown; expose secret for terminal/expired/superseded attempt |
+| Webhook ingest | Size/rate limits, raw/parsed body checks, HMAC verification, metadata-only rejected persistence, verified inbox insert, duplicate response | Touch payment/order synchronously; trust unsigned hints |
+| Webhook processor | Claim inbox row, correlate signed `order.id`/transaction id to persisted references, validate amount/currency/integration, apply capture/case transitions, monotonic mirror merge | Use `merchant_order_id`/`next_payment_intention`/unsigned `is_live` for mutation; discard verified events |
+| Attempt reconciler | Resolve `INITIATING`/`UNKNOWN`/aged `OPEN` using trusted inquiry/signed evidence; persist recovered provider ids only on unique match; create aging cases | Infer failure from silence; call intention creation again |
+| Expiry sweeper | Expire unpaid reservations/payments with no active attempt; cancel unaccepted COD quantities via cancellation service | Touch paid/ALLOCATED/CONSUMED holds or active/unknown/auth attempts |
+| Cancellation service | Item/order cancellation, idempotency result snapshot, quantity limits, reservation reduce/release, legacy preconsumed restock, refund obligation creation | Cancel while payable CARD attempt exists; cancel shipped/delivered quantities |
+| Fulfilment service | Status gates (CARD paid/unrefunded; explicit COD exception), `ALLOCATED → CONSUMED` + stock decrement at `SHIPPED`, SLA events | Decrement twice; ship unpaid CARD |
+| Refund service | Refund channel/lifecycle, source capture link, capacity reservation, approval, submission claim, verified completion only, manual cash handover | Submit after ambiguity; treat HTTP 2xx as completion; call Paymob for COD cash |
+| Void service | Authorization reversal / captured transaction void, separate state/evidence/events, full-amount only, shared provider claim | Change refund counters; allow partial void; submit concurrently with refund |
+| COD service | Seller acceptance → `ALLOCATED`; admin collection after all remaining quantities DELIVERED | Change stock/reservations; mark paid from delivery alone |
+| Reconciliation service | Inquiry fallback, drift/SLA/COD detectors, deduped cases, admin views, acknowledge/resolve only | Auto-edit counters or automatically cancel/release paid allocations |
+| Observability | Structured redacted logs, request/correlation IDs, metrics, append-only events | Log secrets, HMAC, client secrets, raw bodies/card/PII at info |
+
+```ts
+interface PaymentProvider {
+  createIntention(req: ProviderIntentionRequest): Promise<ProviderIntentionResult>;
+  getTransactionByProviderId(id: string): Promise<ProviderTransactionSnapshot | null>;
+  findTransactionsByReference(ref: string): Promise<ProviderTransactionSnapshot[]>;
+  refund(req: ProviderRefundRequest): Promise<ProviderMutationResult>;
+  voidTransaction(req: ProviderVoidRequest): Promise<ProviderMutationResult>;
+  verifyWebhook(rawBody: Buffer, signature: string | undefined): WebhookVerification;
+}
+// Mutations: only a proven pre-send rejection is definitive; timeout/5xx/429/malformed/crash is ambiguous.
+```
+
+# 5. Domain Model
+
+**Order** gains `total_cents`, materialised `payment_state`, `fulfillment_state`, `cancelled_at`, `cancel_reason`; original `total_cents` immutable. **Payment** is one per order (`UNIQUE(order_id)`): method, `amount_cents` (original obligation), `due_cents` (current collectible; reduced by unpaid cancellations), **`open_authorized_cents`** (Option A: current open uncaptured/unreversed authorization balance — ALWAYS `0` for Immediate Capture and COD), `captured_cents`, `refunded_cents`, `refund_reserved_cents`, `voided_cents`, `capture_evidence`, provider claim, timestamps. **PaymentAttempt** is one Paymob intention session with mandatory actor/operation scoped idempotency key + fingerprint, unique `special_reference`, persisted `provider_intention_id` and `provider_intention_order_id`, lease, encrypted secret strictly while `OPEN` (`OPEN_UNRECOVERABLE` when provider exists but secret lost), provenance (`LIVE`/`LEGACY_BACKFILL`) and allowlisted legacy snapshot for synthetic rows. **ProviderTransaction** is a monotonic **allowlisted** mirror (`verified_evidence`, NO raw JSONB) keyed `(provider, provider_transaction_id)`, kinds `PAYMENT/AUTHORIZATION/CAPTURE/REFUND/VOID/UNKNOWN`, signed flags, `applied_as_capture`, `capture_evidence`, immutable `capture_evidence_snapshot`, provenance and source-refund counters for duplicate captures. **Refund** distinguishes `created_by_type` (`USER`/`SYSTEM`), nullable `requested_by_user_id` + required `source_event_id` for system obligations (mandatory approval), linked to exactly one source capture (`APPLIED_CAPTURE`, `DUPLICATE_CAPTURE`, `COD_COLLECTION`) and child `provider_refund_transaction_pk` on completion. **Void** is a separate admin-only full-amount authorization reversal or captured-transaction void with its own state/evidence/events. **WebhookInbox** stores bounded verified payloads or rejected metadata only, never invents an inbox row for legacy backfill. **OrderCancellation** and **OrderItemCancellation** store mandatory idempotency/fingerprint and response snapshot. **ReconciliationCase** dedupes operator-visible anomalies/SLA breaches; **PaymentEvent** is append-only, immutable (DB trigger), written in the transition transaction.
+
+## 5.1 Invariants
+
+1. `amount_cents > 0`; `0 <= due_cents <= amount_cents`; `0 <= captured_cents <= due_cents` and `captured_cents = 0 OR captured_cents = due_cents`; CARD capture is full of the attempt/current due amount; COD `captured_cents = due_cents` at collection.
+2. `0 <= refunded_cents`, `refund_reserved_cents`, `voided_cents`; `refunded_cents + refund_reserved_cents <= captured_cents`; `voided_cents` is `captured_cents` only in `VOIDED`, otherwise 0; `PAID` has refunded=0, voided=0.
+3. `AUTHORIZED` has `open_authorized_cents = due_cents` (= attempt amount, normally original `amount_cents`) and `captured_cents = 0`, no allocation/shipment; every non-`AUTHORIZED` state (including Immediate Capture `PAID` and COD) has `open_authorized_cents = 0`; any auth-only transaction fails `applied_as_capture` predicate. `PAID`/`PARTIALLY_REFUNDED`/`REFUNDED`/`VOIDED` require `captured_cents > 0`; CARD requires non-null `capture_evidence` + immutable `capture_evidence_snapshot` (incl. `is_standalone_payment=true`, `has_parent_transaction=false`); COD requires null `capture_evidence`.
+4. One applied capture per payment; duplicate successful payment transactions are stored unapplied with a case and own refund source capacity; their local counters do not change payment counters.
+5. Refund amount ≤ source capture available capacity (`source_captured_cents`, cumulative refunds per payment/source), linked to one source; `SUCCEEDED`/`COMPLETED` impossible without completion evidence, child txn link (PAYMOB), and terminal timestamp. System-generated refund obligations have `requested_by_user_id IS NULL`, immutable `source_event_id`, and require human approval before execution. At most one provider mutation claim (`refund` or `void`) per payment, held until terminal.
+6. Attempt active states are `CREATED/INITIATING/OPEN/OPEN_UNRECOVERABLE/UNKNOWN/AUTHORIZED`; at most one active attempt per payment; `provider_intention_id` and `provider_intention_order_id` unique when present; secret present **strictly** in `OPEN` (NULL in `OPEN_UNRECOVERABLE` and all other states); fingerprint/key regex and actor+operation unique.
+7. Webhook rejected rows have no raw body/payload and can never be claimed; verified rows are durable; duplicate `(provider, delivery_hash)` returns stored class; signed `order.id` must match attempt order id, signed transaction id must not conflict with another payment/attempt.
+8. Idempotency keys are mandatory for card initiation, item/order cancellation, refund and void; scope is `(actor_key, operation, idempotency_key)`; same key+same fingerprint replays stored result, same key+different fingerprint is 409; cancellations store response snapshots.
+9. Inventory: `OnHand = products.quantity >= 0`; `Reserved = SUM(ALL ACTIVE holds)`; `Allocated = SUM(ALLOCATED)`; `Available = OnHand − Reserved − Allocated >= 0` when selling/shipping; at most one `ACTIVE`/`ALLOCATED` reservation per order item; `ACTIVE` requires expiry, `ALLOCATED` has none; only `SHIPPED` decrements physical stock (plus guarded legacy preconsumed restock-on-cancel exactly once). Legacy preconsumed rows are `CONSUMED, preconsumed_legacy=true`; closing remainder becomes `RELEASED, quantity=0, flag=false`.
+10. Price consistency during transition: `products.price_cents = ROUND(price*100)`, `orders.total_cents = ROUND(total_price*100)`, `order_items.unit_price_cents = ROUND(item_price*100)`, `payments.amount_cents = ROUND(amount*100)`; every write path updates both fields in one statement; reads/calculations use cents.
+11. Legacy synthetic provider rows carry `provenance='LEGACY_BACKFILL'`, non-null snapshot of original identifiers/timestamps/status, `first_inbox_id IS NULL`, and `capture_evidence='LEGACY_PAID_BACKFILL'` only when legacy provider transaction id was unique/present; no synthetic callback or raw payload is presented as original evidence; a case records review need.
+
+## 5.2 Ownership
+
+Customers own payments via `orders.user_id`, may initiate card payment with mandatory key and read status/active attempt (secret only while eligible/open). Sellers act only on items of their store products before shipment; `CANCELLED` cannot be set via generic status route. Admins alone confirm COD, create/approve/complete refunds, create/cancel voids, resolve cases and inspect inbox/payloads. Financial admin actions use DB-backed check (`ADMIN`, not deleted, matching `token_version`); ownership failures hide existence with 404.
+
+## Revision 1.2 Finding 8 � Reservation Expiry Policy
+Reserved = SUM of ALL ACTIVE reservations, regardless of expires_at. Available = OnHand - Reserved - Allocated. expires_at makes a reservation eligible for payability evaluation but does not remove it from Reserved. Sweeper releases ACTIVE reservation only when provider payability is definitively NO; YES or UNKNOWN remain ACTIVE. Local expiry is not proof of non-payability. Late successful capture while ACTIVE follows existing fulfillment path. If released after authoritative NO then late success accepted, use STOCK_SHORTFALL/reconciliation/refund mechanisms; no oversell. Concurrency relies on existing product row locks and transaction boundaries; limitations documented where exact guarantee cannot be proven.
+
+

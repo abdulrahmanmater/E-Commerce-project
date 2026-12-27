@@ -2,7 +2,7 @@
 
 ## Overview
 
-`E-Commerce-project/` is a layered Express 5 + TypeScript backend backed by PostgreSQL. It uses `pg` directly with raw SQL, Zod for request validation, JWT for authentication, bcrypt for password hashing, and Paymob for card payments. There is no ORM and no dependency-injection container.
+This repository contains a layered Express 5 + TypeScript backend backed by PostgreSQL. It uses `pg` directly with raw SQL, Zod for request validation, JWT for authentication, bcrypt for password hashing, and Paymob for card payments. There is no ORM and no dependency-injection container.
 
 The backend is intentionally independent from the planned React application in `frontend/`. The frontend consumes HTTP endpoints and must not import backend modules.
 

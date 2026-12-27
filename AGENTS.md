@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file governs work inside `E-Commerce-project/`. The parent workspace directory contains a duplicate backend copy; do not edit both copies unless the task explicitly says so.
+This file governs the entire repository rooted at this directory.
 
 ## Project
 
@@ -19,7 +19,7 @@ Never document or call an endpoint that does not exist in `src/routes/` and `src
 
 ## Commands
 
-Run from `E-Commerce-project/`:
+Run from the repository root:
 
 ```bash
 npm install

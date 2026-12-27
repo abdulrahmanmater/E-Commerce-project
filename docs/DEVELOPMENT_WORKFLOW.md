@@ -3,7 +3,7 @@
 ## Repository Layout
 
 ```text
-E-Commerce-project/
+repository root/
 ├── AGENTS.md
 ├── README.md
 ├── package.json
@@ -19,7 +19,7 @@ E-Commerce-project/
     └── AGENTS.md
 ```
 
-The parent workspace contains a duplicate backend copy. Work inside `E-Commerce-project/` unless a task explicitly targets the parent copy.
+All paths in this document are relative to the repository root.
 
 ## Prerequisites
 
@@ -29,8 +29,9 @@ The parent workspace contains a duplicate backend copy. Work inside `E-Commerce-
 
 ## Backend Setup
 
+From the repository root:
+
 ```bash
-cd E-Commerce-project
 npm install
 ```
 
@@ -69,7 +70,7 @@ The dump does not define `users.deleted_at`, while the source queries it. Before
 
 ## Commands
 
-Run from `E-Commerce-project/`:
+Run from the repository root:
 
 | Command | Purpose |
 | --- | --- |
@@ -139,5 +140,5 @@ Do not install frontend dependencies or create a React scaffold unless the task 
 ## Git Hygiene
 
 - Do not commit `.env`, `node_modules/`, `dist/`, or local logs.
-- The parent workspace has its own Git state; this nested repository is separate. Check `git status` inside `E-Commerce-project/` before committing.
+- Check `git status` from the repository root before committing.
 - Do not rewrite or discard unrelated changes.

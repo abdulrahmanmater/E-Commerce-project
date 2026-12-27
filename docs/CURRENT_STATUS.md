@@ -1,6 +1,6 @@
 # Current Status
 
-Snapshot date: 2026-12-27. Verified against the backend source in `E-Commerce-project/` at commit `a432471`.
+Snapshot date: 2026-12-27. Verified against the backend source in the current repository root at commit `a432471`.
 
 ## Verification
 

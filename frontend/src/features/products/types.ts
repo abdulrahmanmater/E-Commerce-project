@@ -31,3 +31,14 @@ export interface ProductListResponse {
   products: ProductWithStore[];
   pagination: Pagination;
 }
+
+export interface ProductDetails {
+  id: number;
+  name: string;
+  price: number;
+  quantity: number;
+  description: string;
+  storeName: string;
+  createdAt: string;
+  updatedAt: string;
+}

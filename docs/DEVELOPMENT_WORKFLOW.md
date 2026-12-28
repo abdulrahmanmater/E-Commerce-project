@@ -16,7 +16,10 @@ repository root/
 ├── docs/
 ├── src/
 └── frontend/
-    └── AGENTS.md
+    ├── AGENTS.md
+    ├── package.json
+    ├── vite.config.ts
+    └── src/
 ```
 
 All paths in this document are relative to the repository root.
@@ -116,19 +119,30 @@ For documentation-only changes:
 6. Update docs in the same change.
 7. Report exactly what changed, what was verified, and what remains blocked.
 
-## Frontend Workflow (Planned)
+## Frontend Workflow
 
-The frontend is not scaffolded yet. When it is:
+The frontend is scaffolded as a separate Vite + React + TypeScript + Tailwind CSS app in `frontend/` (product listing, product details, API client, and authentication foundation implemented; see `docs/FRONTEND_PLAN.md`).
+
+From `frontend/`:
 
 ```bash
-cd frontend
 npm install
-npm run dev
+npm run dev       # vite dev server, proxies /api to http://localhost:3000
+npm run build     # tsc -b && vite build
+npm run lint      # eslint .
+npm run preview   # serve the production build locally
 ```
 
-Expected checks after scaffolding are `npm run typecheck` and `npm run build`. The frontend should use a Vite proxy from `/api` to `http://localhost:3000` with the `/api` prefix rewritten away. See `docs/FRONTEND_PLAN.md` and `frontend/AGENTS.md`.
+Checks:
 
-Do not install frontend dependencies or create a React scaffold unless the task asks for it.
+- Type check: there is no `typecheck` script. Run `npx tsc -b` or `npx tsc -p tsconfig.app.json --noEmit`; `npm run build` also runs `tsc -b`.
+- Build: `npm run build`.
+- Lint: `npm run lint`.
+- Tests: none configured. Do not report test results as if a suite exists.
+
+The dev server proxies `/api` to `http://localhost:3000` with the `/api` prefix rewritten away (`frontend/vite.config.ts`), and the API client defaults to `VITE_API_BASE_URL=/api`. Production still needs a same-origin reverse proxy. See `docs/FRONTEND_PLAN.md` and `frontend/AGENTS.md`.
+
+Do not install frontend dependencies or add a new frontend library unless the task asks for it. Do not import backend source into the frontend.
 
 ## Environment and Secrets
 

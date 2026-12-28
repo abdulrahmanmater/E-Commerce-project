@@ -4,14 +4,61 @@
 
 Create a separate React application in `frontend/` using:
 
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
+- React 19
+- TypeScript 6
+- Vite 8
+- Tailwind CSS v4 (`@tailwindcss/vite`)
+- React Router 7 (implemented)
+- TanStack Query 5 (implemented)
+- React Hook Form and Zod (installed, not used yet)
 
 The Express + TypeScript + PostgreSQL backend remains independent. The frontend consumes HTTP endpoints documented in `API_CONTRACT.md` and must not import backend source.
 
-Current status: the frontend is not scaffolded. `frontend/` contains only `AGENTS.md`.
+Current status (2026-12-28): the frontend is scaffolded and partially implemented. The public product catalog works: product listing with pagination at `/` and product details at `/products/:productId`, backed by a typed API client and TanStack Query. The authentication foundation is implemented (token storage in `localStorage`, JWT expiry checks, session restore via `GET /users/me`, `AuthProvider`/`useAuth`, `auth:unauthorized` handling), but there are no Login/Register pages, route guards, or auth UI yet. Cart, checkout, orders, seller, and admin features are not started.
+
+## Current Frontend Implementation
+
+What exists in `frontend/src/` today:
+
+- `app/router.tsx` - `createBrowserRouter` with `/` -> `HomePage`, `/products/:productId` -> `ProductDetailsPage`, `*` -> `NotFoundPage`. `App.tsx` renders `RouterProvider`. There are no layouts or route guards.
+- `main.tsx` - `StrictMode`, `QueryClientProvider` with a default `QueryClient`, `AuthProvider`, and the global `index.css` import.
+- `index.css` - `@import "tailwindcss";`. `vite.config.ts` registers `@vitejs/plugin-react`, `@tailwindcss/vite`, and the dev proxy `/api` -> `http://localhost:3000` with the `/api` prefix rewritten away.
+- `lib/api.ts` - `apiRequest<T>(endpoint, options)` and `ApiError`. Base URL is `import.meta.env.VITE_API_BASE_URL ?? "/api"`. Supports `FormData` and string/JSON bodies, automatic Bearer token injection from `auth-token.ts` by default, `auth: false` for public calls, explicit `token` override, `skipUnauthorizedEvent`, `204` empty responses, JSON parsing of text responses, `ApiError` with `status`/`message`/`data`, and invalid-JSON/empty-response errors.
+- `lib/auth-token.ts` - `localStorage` access-token helpers under `ecommerce_access_token`: `setAccessToken`, `getAccessToken` (clears expired tokens), `clearAccessToken`, `isAccessTokenExpired` (JWT `exp` check).
+- `features/auth/` - `types.ts`, `auth-service.ts` (`loginRequest`, `registerRequest`, `getCurrentUser`), `auth-context.ts` (`AuthContext`), `AuthContext.tsx` (`AuthProvider`), `useAuth.ts` (`useAuth`). Details are in the Auth Provider section below.
+- `lib/AuthContext.tsx` - empty, unused leftover file; the active provider is `features/auth/AuthContext.tsx`.
+- `features/products/` - `types.ts` (`Product`, `Store`, `ProductWithStore`, `Pagination`, `ProductListResponse`, `ProductDetails`), `hooks/useProducts.ts`, `hooks/useProduct.ts`, `components/ProductCard.tsx`.
+- `pages/HomePage.tsx` - product listing with `?page=` pagination. Validates `page` as a positive integer and resets invalid values to page 1. Fetches `GET /products?page=<page>&limit=5` via `useProducts(page)` (query key `["products", page]`, `keepPreviousData`). Shows loading and error states, an in-page "Page not found" state when `page > totalPages`, a "Loading next page..." indicator while previous data is shown, a responsive `ProductCard` grid, and Previous/Next controls driven by `hasPreviousPage`/`hasNextPage`.
+- `pages/ProductDetailsPage.tsx` - validates `:productId` as a positive integer, then fetches `GET /products/:productId` via `useProduct(id)` (query key `["product", productId]`). Shows "Product Not Found" for invalid IDs or `404` `ApiError`, "Something Went Wrong" for other errors, and a details view with name, stock badge, description, price, quantity, store name, and creation date.
+- `components/`, `features/` (other than products), and `types/` are present but empty.
+
+Not implemented yet: login/register pages and forms, auth UI, route guards, role-based navigation, redirect-to-login on `401`, layouts, separate `/products` listing route, store details, cart, checkout, orders, profile, seller application/portal, admin portal, Paymob callback, EGP/Intl formatting, and error-field normalization (`errors[]`). Authentication has no automated tests and is not wired into any page yet.
+
+### Authentication Foundation (Implemented)
+
+Files and responsibilities:
+
+- `src/lib/auth-token.ts` - token persistence and JWT expiry check. Storage key `ecommerce_access_token` in `localStorage`. `getAccessToken()` clears and returns `null` for missing/malformed/expired tokens. `isAccessTokenExpired()` decodes the JWT payload and compares `exp` with `Date.now()`; missing/invalid `exp` counts as expired.
+- `src/features/auth/types.ts` - `UserRole` (`CUSTOMER` | `SELLER` | `ADMIN`), `AuthUser`, `AuthResponse`, `CurrentUserResponse`, `LoginCredentials`, `RegisterCredentials`.
+- `src/features/auth/auth-service.ts` - `loginRequest` (`POST /auth/login`), `registerRequest` (`POST /auth/register`) both with `auth: false`; `getCurrentUser` (`GET /users/me`) with explicit `Authorization: Bearer <token>` and `skipUnauthorizedEvent: true`.
+- `src/features/auth/auth-context.ts` - `AuthContext` and `AuthContextValue` (`user`, `accessToken`, `isAuthenticated`, `isLoading`, `login`, `register`, `logout`).
+- `src/features/auth/AuthContext.tsx` - `AuthProvider`: state, mount-time session restore from `localStorage` via `GET /users/me`, login/register persistence, logout cleanup, `auth:unauthorized` listener, tab-visibility JWT expiry re-check, and a full-screen "Loading..." placeholder while `isLoading`.
+- `src/features/auth/useAuth.ts` - `useAuth()` consumer that throws if used outside `AuthProvider`.
+- `src/lib/AuthContext.tsx` - empty, unused leftover; not imported anywhere.
+
+Auth API contract used by the frontend (verified against `docs/API_CONTRACT.md` and backend source):
+
+| Endpoint | Auth | Request body | Success response |
+| --- | --- | --- | --- |
+| `POST /auth/register` | Public | `{ fullname, email, password }` (`fullname` 3-100 chars, valid email, password 8-128 chars) | `201` `{ message, user: { id, fullName, email, role }, tokens: { accessToken } }`; new users get `CUSTOMER`; `409` duplicate email |
+| `POST /auth/login` | Public | `{ email, password }` | `200` `{ message, user: { id, fullName, email, role }, tokens: { accessToken } }`; `401` invalid credentials |
+| `GET /users/me` | Bearer token | none | `200` `{ message, user: { id, fullName, email, role } }`; `401` invalid/expired token; `404` missing or soft-deleted user |
+
+Access tokens are signed by the backend with a 30-minute lifetime (`expiresIn: "30m"` in `src/utils/jwt.ts`). There is no refresh token or logout endpoint.
+
+Integration status: `AuthProvider` is mounted in `main.tsx` inside `QueryClientProvider`, so it wraps the router. No page calls `useAuth` yet; product pages remain public and do not render login/logout state. Product queries call `apiRequest` without options, so `auth` defaults to `true` and a stored token is attached when present even though `GET /products` and `GET /products/:productId` are public. A `401` on those requests would emit `auth:unauthorized` and clear the session. There is no redirect to `/login` after logout/unauthorized because no login route exists.
+
+Known implementation details to revisit: `ProductCard` nests an `<article>` inside another `<article>`; prices are rendered as raw numbers rather than EGP `Intl.NumberFormat`; the details page uses `toLocaleDateString()` rather than `Intl.DateTimeFormat`; there is no `typecheck` or `test` script in `frontend/package.json` (`npm run build` runs `tsc -b && vite build`, and `npm run lint` runs `eslint .`).
 
 ## Backend Readiness Summary
 
@@ -33,54 +80,62 @@ Current status: the frontend is not scaffolded. `frontend/` contains only `AGENT
 
 ## Proposed Route Map
 
-| Portal | Route | Page | Access |
-| --- | --- | --- | --- |
-| Public | `/` | Home | Public |
-| Public | `/products` | Product listing | Public |
-| Public | `/products/:productId` | Product details | Public |
-| Public | `/stores/:storeId` | Store details | Public |
-| Public | `/login` | Login | Guest |
-| Public | `/register` | Registration | Guest |
-| Customer | `/cart` | Cart | Authenticated |
-| Customer | `/checkout` | Checkout | Authenticated; blocked by address API |
-| Customer | `/orders` | Orders | Authenticated |
-| Customer | `/orders/:orderId` | Order details | Authenticated; owner |
-| Customer | `/profile` | Profile | Authenticated |
-| Customer | `/seller/apply` | Seller application | Authenticated customer |
-| Payment | `/payment/callback` | Paymob return handler | Authenticated; matches `PAYMOB_REDIRECTION_URL` |
-| Seller | `/seller` | Seller dashboard | `SELLER` |
-| Seller | `/seller/products` | Products management | `SELLER` |
-| Seller | `/seller/products/new` | Create product | `SELLER` |
-| Seller | `/seller/products/:productId/edit` | Edit product | `SELLER` |
-| Seller | `/seller/orders` | Orders management | `SELLER`; blocked by missing listing |
-| Seller | `/seller/store` | Store information | `SELLER`; read-only |
-| Admin | `/admin` | Admin dashboard | `ADMIN`; minimal |
-| Admin | `/admin/seller-applications` | Seller applications | `ADMIN` |
-| Admin | `/admin/seller-applications/:userId` | Application details | `ADMIN` |
+Status column: **Implemented** means the route exists in `frontend/src/app/router.tsx`; **Planned** means not built yet.
+
+| Portal | Route | Page | Access | Status |
+| --- | --- | --- | --- | --- |
+| Public | `/` | Home (currently the product listing) | Public | Implemented |
+| Public | `/products` | Product listing | Public | Planned; listing currently lives at `/` |
+| Public | `/products/:productId` | Product details | Public | Implemented |
+| Public | `/stores/:storeId` | Store details | Public | Planned |
+| Public | `/login` | Login | Guest | Planned |
+| Public | `/register` | Registration | Guest | Planned |
+| Customer | `/cart` | Cart | Authenticated | Planned |
+| Customer | `/checkout` | Checkout | Authenticated; blocked by address API | Planned |
+| Customer | `/orders` | Orders | Authenticated | Planned |
+| Customer | `/orders/:orderId` | Order details | Authenticated; owner | Planned |
+| Customer | `/profile` | Profile | Authenticated | Planned |
+| Customer | `/seller/apply` | Seller application | Authenticated customer | Planned |
+| Payment | `/payment/callback` | Paymob return handler | Authenticated; matches `PAYMOB_REDIRECTION_URL` | Planned |
+| Seller | `/seller` | Seller dashboard | `SELLER` | Planned |
+| Seller | `/seller/products` | Products management | `SELLER` | Planned |
+| Seller | `/seller/products/new` | Create product | `SELLER` | Planned |
+| Seller | `/seller/products/:productId/edit` | Edit product | `SELLER` | Planned |
+| Seller | `/seller/orders` | Orders management | `SELLER`; blocked by missing listing | Planned |
+| Seller | `/seller/store` | Store information | `SELLER`; read-only | Planned |
+| Admin | `/admin` | Admin dashboard | `ADMIN`; minimal | Planned |
+| Admin | `/admin/seller-applications` | Seller applications | `ADMIN` | Planned |
+| Admin | `/admin/seller-applications/:userId` | Application details | `ADMIN` | Planned |
+| Catch-all | `*` | Not found | Public | Implemented |
 
 `/payment/callback` is a proposed route name; the actual path must match the backend's `PAYMOB_REDIRECTION_URL`.
 
 ## Public Storefront
 
+In the portal sections below, "Backend support" / "Implemented" / "Missing" describe backend endpoint capabilities unless a "Frontend status" line says otherwise. Frontend pages not marked as implemented are planned only.
+
 ### Home
 
-- **Endpoints:** `GET /products?page=1&limit=...&sorting=createdAt&sortOrder=desc` for new arrivals; optional `GET /products` sections for price/category.
-- **Implemented:** product cards with name, price, description, store name; pagination.
-- **Missing:** banners, featured collections, category list, search, product images.
+- **Endpoints:** `GET /products?page=<page>&limit=5` (implemented on the page); `GET /products` supports `sorting`, `sortOrder`, and other catalog filters but the page does not pass them yet.
+- **Backend support:** product list, price, description, store name, pagination.
+- **Frontend status:** Implemented as the product listing with pagination (`?page=` query parameter, Previous/Next controls, placeholder loading indicator, in-page "Page not found" for out-of-range pages).
+- **Missing:** banners, featured collections, category list, search, product images; separate `/products` route.
 - **Notes:** There is no home-content endpoint. Keep the page useful with catalog sections only.
 
 ### Products
 
 - **Endpoints:** `GET /products` with `page`, `limit`, `category`, `sorting`, `sortOrder`, `minPrice`, `maxPrice`.
-- **Implemented:** pagination, category filter by exact name, price range, sorting.
+- **Backend support:** pagination, category filter by exact name, price range, sorting.
+- **Frontend status:** Not built as a separate page. The listing currently lives at `/` and only uses `page` and a fixed `limit=5`.
 - **Missing:** search, category discovery endpoint, image URLs, stock filter.
 - **Notes:** `category` must match an existing lowercased category name. Do not hardcode categories unless seeded data is known. `isHidden` is ignored publicly.
 
 ### Product Details
 
 - **Endpoints:** `GET /products/:productId`.
-- **Implemented:** name, price, quantity, description, store name, timestamps.
-- **Missing:** `storeId`, images, categories, seller information.
+- **Backend support:** name, price, quantity, description, store name, timestamps.
+- **Frontend status:** Implemented at `/products/:productId` with loading, invalid-ID, 404, generic error, and success states, plus a link back to `/`.
+- **Missing:** `storeId`, images, categories, seller information; EGP price formatting; `Intl.DateTimeFormat` for dates.
 - **Notes:** Because `storeId` is absent, a direct product-detail visit cannot reliably link to `/stores/:storeId`. Link to the store only when the product came from a listing response that included `store.id`.
 
 ### Store Details
@@ -93,7 +148,8 @@ Current status: the frontend is not scaffolded. `frontend/` contains only `AGENT
 ### Login and Registration
 
 - **Endpoints:** `POST /auth/login`, `POST /auth/register`, `GET /users/me`.
-- **Implemented:** email/password auth, immediate access token, current-user bootstrap.
+- **Backend support:** email/password auth, immediate access token, current-user bootstrap. Access token lifetime is 30 minutes.
+- **Frontend status:** Not built. Only the service functions (`loginRequest`, `registerRequest`, `getCurrentUser`), types, and `AuthProvider` login/register/logout methods exist; there are no forms, pages, or routes.
 - **Missing:** refresh, logout endpoint, email verification, password reset.
 - **Notes:** Registration request field is `fullname`; response field is `fullName`. Both auth responses return `{ message, user, tokens }`.
 
@@ -204,6 +260,8 @@ Current status: the frontend is not scaffolded. `frontend/` contains only `AGENT
 
 ## Endpoint Dependency Matrix
 
+Status below reflects backend endpoint readiness, not frontend implementation progress; see the route map and "Current Frontend Implementation" for what is built.
+
 | Feature | Endpoints | Status |
 | --- | --- | --- |
 | Home | `GET /products` | Ready |
@@ -228,57 +286,78 @@ Current status: the frontend is not scaffolded. `frontend/` contains only `AGENT
 
 ## Frontend Architecture
 
-### Proposed Stack
+### Current and Planned Stack
 
-- React + TypeScript + Vite + Tailwind CSS.
-- React Router for routing and role guards.
-- TanStack Query for server state, caching, retries, and invalidation.
+Installed and in use:
+
+- React 19 + TypeScript 6 + Vite 8 + Tailwind CSS v4 (`@tailwindcss/vite`).
+- React Router 7 (`createBrowserRouter` + `RouterProvider`).
+- TanStack Query 5 (`QueryClientProvider`; product queries use `useQuery`).
+
+Installed but not used yet:
+
 - React Hook Form + Zod for forms and client-side validation.
-- No global state library initially; auth and cart badge state can live in context plus query cache.
+
+Not yet decided/added:
+
+- No global state library; auth and cart badge state can live in context plus query cache when those features are built.
 
 ### Folder Structure
+
+Current structure:
 
 ```text
 frontend/
   src/
     app/
       router.tsx
-      providers.tsx
-      guards/
-      layouts/
     pages/
-      public/
-      customer/
-      seller/
-      admin/
+      HomePage.tsx
+      ProductDetailsPage.tsx
+      NotFoundPage.tsx
     features/
       auth/
+        types.ts
+        auth-service.ts
+        auth-context.ts
+        AuthContext.tsx
+        useAuth.ts
       products/
-      cart/
-      checkout/
-      orders/
-      seller/
-      admin/
-    components/
-      ui/
-      layout/
+        components/ProductCard.tsx
+        hooks/useProducts.ts
+        hooks/useProduct.ts
+        types.ts
+    components/        (empty, reserved for shared UI)
+    features/          (cart, checkout, orders, seller, admin not started)
     lib/
       api.ts
-      auth.ts
-      format.ts
-    types/
-      api.ts
+      auth-token.ts
+      AuthContext.tsx  (empty, unused leftover)
+    types/             (empty, reserved for shared API/domain types)
+    App.tsx
+    main.tsx
+    index.css
+  vite.config.ts
+  package.json
+  AGENTS.md
 ```
+
+Planned additions under the same layout: `app/providers.tsx`, `app/guards/`, `app/layouts/`, `pages/LoginPage.tsx`, `pages/RegisterPage.tsx`, `lib/format.ts`, `types/api.ts`, and per-feature folders under `features/`. Product types live in `features/products/types.ts` and auth types in `features/auth/types.ts` rather than a shared `src/types/api.ts`.
 
 ### API Client
 
 - Base URL from `VITE_API_BASE_URL`, default `/api`.
-- One `request<T>()` function handles JSON parsing, Bearer token injection, `204`/empty responses, and error normalization.
-- Define endpoint functions and response types per resource.
+- Implemented in `src/lib/api.ts`: `apiRequest<T>(endpoint, options)` and `ApiError`. Options extend `RequestInit` with `auth` (default `true`), `skipUnauthorizedEvent` (default `false`), and `token`.
+- Automatic Bearer injection: when `auth` is true, the token is taken from the explicit `token` option or from `getAccessToken()` (`localStorage`) and sent as `Authorization: Bearer <token>`. Pass `auth: false` for public endpoints such as login and registration.
+- `401` handling: a `401` response on an authenticated request (`auth !== false`) dispatches `new Event("auth:unauthorized")` on `window`, unless `skipUnauthorizedEvent: true`. `AuthProvider` listens for that event and clears the session. `getCurrentUser` sets `skipUnauthorizedEvent: true` so restore failures do not fire the global event.
+- Request bodies: `FormData` and string bodies pass through unchanged; other bodies are JSON-stringified; `Content-Type: application/json` is set for non-`FormData` bodies unless a header was already provided.
+- Response handling: `204` returns `undefined` (and throws if non-ok); otherwise the body is read as text. Empty successful responses throw `ApiError("The server returned an empty response.", status)`. Invalid JSON throws `ApiError("The server returned an invalid JSON response.", status, responseText)`.
+- `ApiError` structure: `name = "ApiError"`, `message`, `status`, and `data` (parsed JSON body, raw text for invalid JSON, or `null`). Non-ok responses use the server `message` when it is a string, otherwise `Request failed with status <status>`.
+- Planned refinement: normalize `errors[]` and expose `httpStatus`/field errors. The current class does not do this.
+- The Vite dev proxy maps `/api` to `http://localhost:3000` and rewrites the prefix away.
+- Define endpoint functions and response types per resource; product response types live in `src/features/products/types.ts` and auth types in `src/features/auth/types.ts`.
 - Do not use one generic envelope unwrapper; envelopes differ by endpoint.
-- Normalize `ApiError` with `status`, `message`, `errors`, and `httpStatus`.
-- Unknown-route 404 responses may be HTML; guard `response.json()` with a content-type/text fallback.
-- Invalidate relevant queries after mutations:
+- Invalidate relevant queries after mutations (not applicable yet; no mutations exist):
   - Cart mutations -> cart query.
   - Checkout -> cart, orders.
   - Order cancellation -> order detail, order list, payments.
@@ -287,15 +366,22 @@ frontend/
 
 ### Auth Provider
 
-- State: `user`, `accessToken`, `status` (`loading`, `authenticated`, `anonymous`).
-- Bootstrap: read token from `sessionStorage`, call `GET /users/me`.
-- Login/register: store token and user, navigate by role.
-- Logout: clear memory and `sessionStorage`; no backend call exists.
-- Expiry: decode `exp`, schedule logout at expiry.
-- Global `401`: clear session and redirect to `/login`.
-- Seller approval: show a "log in again" action; do not rely on the old token.
+Implemented (`src/features/auth/AuthContext.tsx`, `auth-context.ts`, `useAuth.ts`, `auth-service.ts`, `types.ts`, plus `src/lib/auth-token.ts`); login/register pages, guards, and UI consumption are not implemented yet.
+
+- Context value: `user`, `accessToken`, `isAuthenticated` (`Boolean(user && accessToken)`), `isLoading`, `login`, `register`, `logout`. `useAuth()` throws outside `AuthProvider`.
+- Storage: access token in `localStorage` under `ecommerce_access_token` (mirrored in React state). The user stays logged in after closing and reopening the browser as long as the JWT is valid.
+- Restore on start: read the stored token, call `GET /users/me` with an explicit Bearer header and `skipUnauthorizedEvent: true`. Success sets `accessToken` and `user`; any error clears the stored token and auth state. `isLoading` stays true and a full-screen "Loading..." placeholder renders until restore finishes.
+- Login/register: call `POST /auth/login` / `POST /auth/register` with `auth: false`, store token in `localStorage` and state, set `user`.
+- Logout: clear React state and `localStorage`; no backend call exists.
+- Session end: user logs out, JWT expires (30 minutes), or the session is invalid (`401`/`404` during restore, or `auth:unauthorized` from `apiRequest`). The stored token is removed in all cases.
+- Expiry: `isAccessTokenExpired()` checks the JWT `exp` claim; `getAccessToken()` clears expired tokens. On `visibilitychange` (tab visible again), `AuthProvider` logs out if the in-memory token is expired. There is no expiry timer while the tab stays visible, and no refresh token.
+- Global `401`: `apiRequest` dispatches `auth:unauthorized`; `AuthProvider` calls `logout()`. No redirect to `/login` yet.
+- Seller approval: show a "log in again" action once seller UI exists; do not rely on the old token.
+- Roles: `CUSTOMER`, `SELLER`, `ADMIN` are typed; no role-based guards or navigation exist yet.
 
 ### Guards and Layouts
+
+Not implemented yet. Planned:
 
 - `PublicLayout`: header, navigation, cart link, login/account link.
 - `CustomerLayout`: authenticated navigation.
@@ -306,7 +392,9 @@ frontend/
 
 ### Payment Flow
 
-1. Customer submits checkout; store `order.orderID` and `payment.id` in `sessionStorage`.
+Not implemented yet. Planned:
+
+1. Customer submits checkout; store `order.orderID` and `payment.id` in `sessionStorage` (payment flow state only; the access token is stored in `localStorage` per ADR-006).
 2. If `payment.method === "COD"`, show order confirmation and pending COD status.
 3. If `CARD`, call `POST /payments/:paymentId/card-intention`.
 4. Build the Paymob iframe URL from `clientSecret` and `VITE_PAYMOB_IFRAME_ID`.
@@ -341,6 +429,8 @@ Never expose `JWT_SECRET`, `PAYMOB_SECRET_KEY`, `PAYMOB_HMAC`, database credenti
 
 ## Implementation Roadmap
 
+Phases 2-6 are not started. Phase 1 is partially implemented as described above.
+
 ### Phase 0 - Prerequisites (backend/ops, not frontend code)
 
 - Verify or add `users.deleted_at` in the live database.
@@ -351,15 +441,27 @@ Never expose `JWT_SECRET`, `PAYMOB_SECRET_KEY`, `PAYMOB_HMAC`, database credenti
 - Implement seller order listing before seller order management.
 - Implement admin order/payment listing before COD operations.
 
-### Phase 1 - Foundation and Public Catalog
+### Phase 1 - Foundation and Public Catalog (Partially Implemented)
 
-- Scaffold Vite + React + TypeScript + Tailwind.
-- Add router, providers, API client, AuthProvider, layouts, guards.
-- Build Home, Products, Product Details, Store Details, Login, Register.
-- Configure Vite `/api` proxy.
+Done:
+
+- Scaffolded Vite + React + TypeScript + Tailwind.
+- Added router (`app/router.tsx`), TanStack Query provider, and API client (`lib/api.ts`).
+- Built product listing with pagination at `/` and product details at `/products/:productId`, plus the `*` not-found page.
+- Configured the Vite `/api` proxy.
+- Added the authentication foundation: `localStorage` token storage (`ecommerce_access_token`), JWT `exp` validation, session restore via `GET /users/me`, `AuthProvider`/`useAuth`, `auth:unauthorized` handling, automatic Bearer injection in `apiRequest`.
+
+Remaining:
+
+- Add Login/Register pages, forms, layouts, route guards, and role-based navigation; consume `useAuth` in UI.
+- Add a separate `/products` route if the listing moves off `/`.
+- Build Store Details.
 
 ### Phase 2 - Customer Account, Cart, Seller Application
 
+Not started.
+
+- Login and Register pages using the existing auth service/provider.
 - Profile page.
 - Cart page and mutations.
 - Seller application form and status page.

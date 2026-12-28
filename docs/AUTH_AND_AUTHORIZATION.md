@@ -19,7 +19,7 @@ Source: `src/utils/jwt.ts`, `src/utils/password.ts`, `src/middlewares/auth.middl
 | Registered claims | `iat`, `exp` added by `jsonwebtoken` |
 | Expiry | `30m` from issue (`src/utils/jwt.ts:12`) |
 | Issuer / audience | None |
-| Storage | Client-controlled; backend does not set cookies |
+| Storage | Client-controlled; backend does not set cookies. Frontend stores the access token in `localStorage` under `ecommerce_access_token`. |
 | Transport | `Authorization: Bearer <accessToken>` |
 
 `src/utils/jwt.ts` throws at module load if `JWT_SECRET` is not defined.
@@ -72,7 +72,7 @@ Failure messages:
 
 It returns `{ "message": "User found successfully", "user": { ... } }`. If the user is missing or soft-deleted, it returns `404`.
 
-This endpoint is the recommended frontend session-bootstrap call, but it does not refresh the token or update the role in the token.
+This endpoint is the recommended frontend session-bootstrap call, but it does not refresh the token or update the role in the token. The frontend `AuthProvider` calls it on startup with the token stored in `localStorage` to validate and restore the session.
 
 ## Role Matrix
 
@@ -136,18 +136,35 @@ This endpoint is the recommended frontend session-bootstrap call, but it does no
 | User changes password | Token remains valid until `exp`. |
 | User deletes account | Token remains valid until `exp`; endpoints that query the user return `404`, but endpoints that trust `req.user` alone may still operate. |
 | Token expires | `auth` returns `401` `Invalid or expired token`. |
-| Logout | No server endpoint; the client discards the token. |
+| Logout | No server endpoint; the client removes the stored token. |
 
 The most important frontend consequence is the seller-approval case: an approved seller must re-authenticate before seller routes accept the token.
 
-## Frontend Integration Recommendation
+## Frontend Implementation
 
-1. Use an `AuthProvider` that owns `user`, `accessToken`, `status`, `login`, `register`, `logout`, and `refreshUser`.
-2. Keep the token in memory and mirror it to `sessionStorage` if reload persistence is needed. Do not use `localStorage` without acknowledging XSS exposure.
-3. On app start, if a token exists, call `GET /users/me`. On `401` or `404`, clear the session.
-4. Decode `exp` locally and schedule logout at expiry. There is no silent refresh.
+The authentication foundation is implemented under `frontend/src/features/auth/` and `frontend/src/lib/auth-token.ts`. Login/Register pages, route guards, role-based navigation, and auth UI are not implemented yet.
+
+- **Token storage:** `src/lib/auth-token.ts` stores the access token in `localStorage` under `ecommerce_access_token`. `getAccessToken()` returns the stored token, or clears it and returns `null` if it is missing, malformed, or expired. `setAccessToken()` and `clearAccessToken()` manage the key.
+- **JWT expiration:** `isAccessTokenExpired(token)` decodes the JWT payload (base64url) and compares the `exp` claim (seconds) with `Date.now()`. A missing or non-numeric `exp`, or a malformed token, is treated as expired. The backend issues tokens with a 30-minute lifetime (`expiresIn: "30m"` in `src/utils/jwt.ts`).
+- **Session restoration:** `AuthProvider` (`src/features/auth/AuthContext.tsx`) runs a restore effect on mount. If a valid stored token exists, it calls `getCurrentUser(token)` (`GET /users/me` with an explicit `Authorization: Bearer <token>` header and `skipUnauthorizedEvent: true`). On success it sets `accessToken` and `user`; on any error it clears the stored token and auth state. While restoring it renders a full-screen "Loading..." placeholder.
+- **Context and provider:** `AuthContext` (`src/features/auth/auth-context.ts`) exposes `user`, `accessToken`, `isAuthenticated`, `isLoading`, `login`, `register`, and `logout`. `isAuthenticated` is `Boolean(user && accessToken)`. `login` and `register` call `POST /auth/login` and `POST /auth/register` through `auth-service.ts` with `auth: false`, then store the returned token and user. `logout` clears both `localStorage` and React state. `useAuth()` (`src/features/auth/useAuth.ts`) reads the context and throws outside an `AuthProvider`.
+- **Roles:** `UserRole` is `"CUSTOMER" | "SELLER" | "ADMIN"`. `AuthUser` is `{ id, fullName, email, role }`. No role-based routing or UI exists yet.
+- **Expiry while open:** `AuthProvider` listens to `visibilitychange`; when the tab becomes visible again and the in-memory token is expired, it logs out.
+- **Global `401`:** `apiRequest` dispatches `auth:unauthorized` on `401` for authenticated requests unless `skipUnauthorizedEvent: true`. `AuthProvider` listens for that event and calls `logout()`. There is no redirect to `/login` yet.
+- **API types:** `src/features/auth/types.ts` defines `AuthResponse` (`{ message, user, tokens: { accessToken } }`), `CurrentUserResponse` (`{ message, user }`), `LoginCredentials` (`{ email, password }`), `RegisterCredentials` (`{ fullname, email, password }`), and `AuthUser`.
+- **Integration:** `main.tsx` wraps `<App />` with `AuthProvider` inside `QueryClientProvider`. Existing product pages do not use `useAuth`; their public product requests still go through `apiRequest` with default `auth: true`, so a stored Bearer token is attached when present.
+- **Not implemented:** login/register pages and forms, route guards, role-based navigation, redirect-to-login behavior, `AuthProvider` consumers in UI, profile/logout UI, and automated tests. There is no automated test suite, so the auth foundation has not been verified by tests.
+
+## Frontend Integration Design Notes
+
+These remain the agreed rules for the not-yet-built UI and session flows:
+
+1. Use `AuthProvider` as the single owner of `user`, `accessToken`, `status`, `login`, `register`, `logout`, and `refreshUser` (current implementation exposes the fields listed above without a separate `status` or `refreshUser`).
+2. The access token lives in `localStorage` (mirrored in React memory while the app runs). `localStorage` is readable by any script on the origin, so XSS is the main risk; strict output escaping and a CSP are required. Do not store passwords, bank details, or national ID images in browser storage.
+3. Restore sessions with the stored token and `GET /users/me`; remove the token on logout, JWT expiration, or an invalid session.
+4. The session ends when the user logs out or the JWT expires (30 minutes from issue). There is no silent refresh.
 5. Attach `Authorization: Bearer <token>` in one API client, not in individual components.
-6. Register a global `401` handler that clears the session and redirects to `/login`.
+6. On `401`, clear the session and redirect to `/login` once a login page exists.
 7. Guard routes by `user.role`, but expect the backend to enforce the token role.
 8. After an admin approves a seller application, ask the user to log in again. The approval response itself does not issue a new token.
 9. Do not attempt refresh-token calls; no such endpoint exists.

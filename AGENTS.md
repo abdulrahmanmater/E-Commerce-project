@@ -4,7 +4,7 @@ This file governs the entire repository rooted at this directory.
 
 ## Project
 
-Multi-vendor e-commerce backend built with Node.js, Express 5, TypeScript, PostgreSQL, and raw SQL (`pg`). A separate React frontend is planned under `frontend/` and must remain independent of the backend.
+Multi-vendor e-commerce backend built with Node.js, Express 5, TypeScript, PostgreSQL, and raw SQL (`pg`). A separate React frontend lives under `frontend/` (Vite + React + TypeScript + Tailwind; public product catalog and authentication foundation implemented so far) and must remain independent of the backend.
 
 ## Source of Truth
 
@@ -64,7 +64,7 @@ Request
 ## Known Issues and Blockers
 
 - `database(v2).txt` does not define `users.deleted_at`, while many queries filter on it. The migration file is empty. Verify the live database before relying on a fresh import of the dump.
-- No CORS middleware is configured in `src/app.ts`. Browser access from a Vite dev server needs a proxy or a future backend CORS change.
+- No CORS middleware is configured in `src/app.ts`. The frontend dev server uses a Vite proxy (`/api` -> `http://localhost:3000`); production needs a same-origin reverse proxy or a future backend CORS change.
 - No addresses API exists, so checkout cannot be completed through the API alone.
 - No seller order-list endpoint exists; sellers can only update an order item status when they already know the order item ID.
 - No admin order/payment list exists; COD confirmation requires a payment ID that the admin UI cannot discover through the API.
@@ -81,7 +81,7 @@ Request
 - `docs/DATABASE.md` - tables, enums, constraints, transactions, schema drift.
 - `docs/AUTH_AND_AUTHORIZATION.md` - JWT, roles, ownership, token lifecycle.
 - `docs/DEVELOPMENT_WORKFLOW.md` - setup, commands, verification, contribution workflow.
-- `docs/FRONTEND_PLAN.md` - pages, endpoint mapping, frontend architecture, roadmap.
+- `docs/FRONTEND_PLAN.md` - current frontend implementation, pages, endpoint mapping, frontend architecture, roadmap.
 - `docs/DECISIONS.md` - architecture and integration decisions.
 - `docs/CURRENT_STATUS.md` - implemented features, blockers, next steps.
 - `src/AGENTS.md` - backend-specific rules.

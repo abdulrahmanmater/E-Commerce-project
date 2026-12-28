@@ -1,17 +1,36 @@
 # Current Status
 
-Snapshot date: 2026-12-27. Verified against the backend source in the current repository root at commit `a432471`.
+Snapshot date: 2026-12-28. Backend verified against `src/` at commit `a432471`; frontend verified against the working tree at commit `d249227` including the uncommitted auth foundation and API client changes.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
-| `npx tsc --noEmit` | Passes |
-| Test suite | None configured |
-| Lint/format scripts | None configured |
+| Backend `npx tsc --noEmit` | Passes |
+| Backend test suite | None configured |
+| Backend lint/format scripts | None configured |
 | Migration runner | None configured |
-| Frontend scaffold | Not started; `frontend/` contains only `AGENTS.md` |
+| Frontend scaffold | Implemented; Vite + React + TypeScript + Tailwind app in `frontend/` |
+| Frontend type check | `npx tsc -b` passes (no `typecheck` script; `npm run build` runs `tsc -b && vite build`) |
+| Frontend build | `npm run build` succeeds |
+| Frontend lint script | `npm run lint` (`eslint .`) exists |
+| Frontend tests | None configured; auth foundation has no automated test coverage |
 | Documentation structure | Created under `docs/` and `AGENTS.md` files |
+
+## Frontend Modules
+
+| Area | Status | Implemented | Missing / limitations |
+| --- | --- | --- | --- |
+| Scaffold and tooling | Implemented | Vite 8, React 19, TypeScript 6, Tailwind CSS v4, ESLint, `/api` dev proxy to `localhost:3000`. | No production proxy/CORS setup; no `typecheck` or test script. |
+| Routing | Partial | `createBrowserRouter` + `RouterProvider`: `/` product listing, `/products/:productId` product details, `*` not found. | No layouts, guards, auth, cart, checkout, orders, seller, admin, store details, or `/products` routes. |
+| API client | Implemented | `src/lib/api.ts`: `apiRequest<T>()` with automatic Bearer injection from `localStorage` token, `auth: false` opt-out, `skipUnauthorizedEvent`, `401` -> `auth:unauthorized` event, JSON/`FormData` bodies, `204` handling, invalid-JSON and empty-response errors, `ApiError` (`status`, `message`, `data`). | No `errors[]` normalization or field-error extraction; no `httpStatus`. |
+| Authentication foundation | Implemented | `localStorage` token key `ecommerce_access_token`; JWT `exp` validation; session restore on startup via `GET /users/me`; `AuthProvider`/`AuthContext`/`useAuth` with `user`, `accessToken`, `isAuthenticated`, `isLoading`, `login`, `register`, `logout`; expiry re-check on tab visibility; `auth:unauthorized` clears session; roles `CUSTOMER`/`SELLER`/`ADMIN`. | No Login/Register pages, forms, route guards, role-based navigation, redirect to `/login`, or auth UI. `AuthProvider` is mounted but unused by pages. No tests. |
+| Auth API services | Implemented | `loginRequest` (`POST /auth/login`, `auth: false`), `registerRequest` (`POST /auth/register`, `auth: false`), `getCurrentUser` (`GET /users/me`, explicit Bearer header, `skipUnauthorizedEvent: true`); typed credentials and responses. | No profile/password/logout service calls. |
+| Products listing | Implemented | Home page product grid with `?page=` pagination (`limit=5`), `keepPreviousData`, loading/error/out-of-range states, Previous/Next controls. | No search, category, sorting, price filters, images, or EGP formatting. |
+| Product details | Implemented | `GET /products/:productId` page with loading, invalid-ID, 404, generic error, and success states. | No store link, images, or categories; price unformatted; date uses `toLocaleDateString()`. |
+| TanStack Query | Implemented | `QueryClientProvider` in `main.tsx`; `useProducts` and `useProduct` hooks. | No mutations/invalidation yet. |
+| Auth UI and guards | Not started | Auth foundation only: token persistence, session restore, context/provider, API services. | No Login/Register pages, route guards, role-based navigation, profile/logout UI, or session handling in pages. |
+| Cart, checkout, orders, seller, admin | Not started | — | Blocked or pending as described in `docs/FRONTEND_PLAN.md`. |
 
 ## Backend Modules
 
@@ -40,7 +59,7 @@ Snapshot date: 2026-12-27. Verified against the backend source in the current re
 3. **Seller order listing:** `PATCH /orders/order-items/:orderItemId/status` exists, but no seller endpoint lists order items or orders containing the seller's products.
 4. **Admin order/payment listing:** `PATCH /payments/:paymentId/confirm-cod` exists, but no admin endpoint lists payments/orders to discover `paymentId`.
 5. **Admin bootstrap:** No API creates an `ADMIN`. An admin user must be seeded directly in the database.
-6. **CORS/proxy decision:** The backend has no CORS middleware; the frontend must use a proxy or the backend must add CORS.
+6. **CORS/proxy decision:** The backend has no CORS middleware. The Vite dev proxy (`/api` -> `http://localhost:3000`) is configured in `frontend/vite.config.ts`; production still needs a same-origin reverse proxy.
 
 ## P1 Gaps
 
@@ -68,7 +87,7 @@ Snapshot date: 2026-12-27. Verified against the backend source in the current re
 
 1. Verify the live database has `users.deleted_at`; if not, prepare a reviewed migration and update the dump/docs.
 2. Seed an admin user for local development.
-3. Decide and document the proxy/CORS approach; scaffold the frontend only when requested.
+3. Configure a production reverse proxy for `/api` (dev proxy already exists in `frontend/vite.config.ts`).
 4. Add the address API before building checkout.
 5. Add seller order listing and admin order/payment listing before building those portals.
-6. Build the public catalog, auth, cart, seller products, and admin application review first because their backend contracts are ready.
+6. Continue the frontend: add Login/Register pages, layouts, and role-aware guards on top of the existing `AuthProvider` (`localStorage` token key `ecommerce_access_token`, session restore via `GET /users/me`, `auth:unauthorized` handling), then store details, cart, seller products, and admin application review.

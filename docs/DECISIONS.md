@@ -1,6 +1,6 @@
 # Decisions
 
-Architecture and integration decisions for the backend and planned frontend. Statuses reflect the current planning baseline, not a claim that every item has been implemented.
+Architecture and integration decisions for the backend and the React frontend in `frontend/`. Statuses reflect the current baseline; the frontend is partially implemented (public product catalog only), so most frontend ADRs remain forward-looking.
 
 ## ADR-001 - Separate Frontend Application
 
@@ -37,35 +37,38 @@ Architecture and integration decisions for the backend and planned frontend. Sta
 ## ADR-004 - Use a Vite Proxy Instead of Backend CORS for Now
 
 - **Date:** 2026-12-27
-- **Status:** Proposed
+- **Status:** Accepted; development proxy implemented in `frontend/vite.config.ts`
 - **Context:** `src/app.ts` has no CORS middleware. Vite runs on a different port from the API, so browser preflight requests will fail.
 - **Decision:** In development, proxy `/api` from Vite to `http://localhost:3000` and rewrite away the `/api` prefix. In production, use a same-origin reverse proxy that maps `/api` to the backend. Add backend CORS only if direct cross-origin calls become a requirement.
 - **Consequences:**
   - No backend change is required to start frontend work.
-  - Frontend code uses `VITE_API_BASE_URL=/api`.
+  - Frontend code uses `VITE_API_BASE_URL=/api`; the API client defaults to `/api`.
   - Production deployment must configure the proxy consistently.
   - Paymob redirect and webhook URLs must be configured separately because they are not browser API calls.
 
 ## ADR-005 - Per-Endpoint Response Types, Not a Global Envelope
 
 - **Date:** 2026-12-27
-- **Status:** Proposed
+- **Status:** Implemented in `frontend/src/lib/api.ts` and `frontend/src/features/auth/auth-service.ts` (product types in `features/products/types.ts`, auth types in `features/auth/types.ts`; a shared `src/types/` directory is reserved for cross-feature types)
 - **Context:** Responses are inconsistent: some are wrapped with `message`, some are bare objects, and one is a bare array.
-- **Decision:** Define response types per endpoint in `frontend/src/types/api.ts` and keep endpoint functions explicit. Normalize only errors through one `ApiError` type.
+- **Decision:** Define response types per endpoint from `docs/API_CONTRACT.md` and keep endpoint functions explicit. Normalize only errors through one `ApiError` type.
+- **Implementation notes (2026-12-28):** `apiRequest` automatically injects `Authorization: Bearer <token>` from `localStorage` (or an explicit `token`), supports `auth: false` for public calls and `skipUnauthorizedEvent`, and dispatches `auth:unauthorized` on `401` for authenticated requests. `ApiError` exposes `status`, `message`, and `data`. Product and auth types are colocated per feature rather than in `src/types/api.ts`.
 - **Consequences:**
   - No generic `response.data` unwrapping that hides contract differences.
   - Frontend changes are localized when an endpoint contract changes.
   - The API client remains small and predictable.
 
-## ADR-006 - Access Token in Memory plus sessionStorage; No Refresh Assumption
+## ADR-006 - Access Token in Memory plus localStorage; No Refresh Assumption
 
-- **Date:** 2026-12-27
-- **Status:** Proposed
-- **Context:** The backend issues a 30-minute JWT and has no refresh, logout, or revocation endpoint.
-- **Decision:** Keep the access token in React memory and mirror it to `sessionStorage` for reload persistence. Bootstrap with `GET /users/me`. Log out locally when the token expires or a `401` occurs. Do not attempt token refresh.
+- **Date:** 2026-12-27 (updated 2026-12-28: storage changed from `sessionStorage` to `localStorage`)
+- **Status:** Accepted and implemented as the authentication foundation (`src/lib/auth-token.ts`, `src/features/auth/*`); login/register pages, route guards, and auth UI are not implemented yet
+- **Context:** The backend issues a 30-minute JWT and has no refresh, logout, or revocation endpoint. The previous decision used `sessionStorage`, which logged users out whenever the browser closed.
+- **Decision:** Store the access token in `localStorage` under `ecommerce_access_token` (mirrored in React state while the app runs). The user remains logged in after closing and reopening the browser as long as the JWT is still valid. Restore the session on startup with the stored token and `GET /users/me`. End the session when the user logs out or the JWT expires (30 minutes from issue), and remove the stored token on logout, expiration, or an invalid session (`401`/`404` during restore, or the `auth:unauthorized` event from `apiRequest`). Decode the JWT `exp` claim and re-check expiry when the tab becomes visible again. Do not attempt token refresh.
 - **Consequences:**
-  - Users must log in again after 30 minutes or after closing the browser session.
-  - XSS can still read `sessionStorage`; strict output escaping and a CSP are required.
+  - Users stay logged in across browser restarts until the JWT expires or they log out; after 30 minutes a new login is required.
+  - `localStorage` persists across sessions and is readable by any script on the origin, so XSS exposure is broader in time than with `sessionStorage`; strict output escaping and a CSP are required.
+  - No refresh, revocation, or server-side logout exists; removing the local token is the only client-side logout.
+  - `401` handling is centralized: `apiRequest` dispatches `auth:unauthorized` (unless `skipUnauthorizedEvent: true`) and `AuthProvider` clears the session; redirecting to `/login` waits for a login route.
   - A future refresh/rotation design would require backend endpoints and a new ADR.
 
 ## ADR-007 - Force Re-Login After Seller Approval
@@ -95,7 +98,7 @@ Architecture and integration decisions for the backend and planned frontend. Sta
 - **Date:** 2026-12-27
 - **Status:** Proposed
 - **Context:** `POST /payments/:paymentId/card-intention` returns `{ paymentId, clientSecret }`. The backend config has `PAYMOB_IFRAME_ID`, but does not return an iframe URL. Paymob redirects to the configured `PAYMOB_REDIRECTION_URL`, and the webhook is server-to-server.
-- **Decision:** Store `paymentId` and `orderId` in `sessionStorage`, build the Paymob iframe URL in the frontend from `clientSecret` and `VITE_PAYMOB_IFRAME_ID`, and poll `GET /payments/:paymentId` on the callback route. Do not trust callback query parameters for final status.
+- **Decision:** Store `paymentId` and `orderId` in `sessionStorage` (separate from the access token, which uses `localStorage` per ADR-006), build the Paymob iframe URL in the frontend from `clientSecret` and `VITE_PAYMOB_IFRAME_ID`, and poll `GET /payments/:paymentId` on the callback route. Do not trust callback query parameters for final status.
 - **Consequences:**
   - The frontend needs a public Paymob iframe ID configuration value.
   - The backend must have a publicly reachable webhook URL and a redirect URL pointing to the frontend callback route.

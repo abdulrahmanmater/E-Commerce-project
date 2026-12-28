@@ -1,75 +1,40 @@
-# React + TypeScript + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + TypeScript + Vite + Tailwind CSS client for the multi-vendor e-commerce backend. See `../docs/FRONTEND_PLAN.md` for the current implementation and roadmap, and `AGENTS.md` for frontend rules.
 
-Currently, two official plugins are available:
+## Current Scope
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- `/` - product listing with pagination (`GET /products?page=<page>&limit=5`)
+- `/products/:productId` - product details (`GET /products/:productId`)
+- `*` - not found page
+- Authentication foundation: `AuthProvider`/`useAuth` mounted in `main.tsx`, access token stored in `localStorage` (`ecommerce_access_token`), JWT `exp` checks, session restore via `GET /users/me`, `auth:unauthorized` event handling, and automatic Bearer injection in `lib/api.ts`.
 
-## React Compiler
+Login/Register pages, route guards, role-based navigation, cart, checkout, orders, seller, and admin features are not implemented yet. See `../docs/FRONTEND_PLAN.md` and `../docs/AUTH_AND_AUTHORIZATION.md`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Stack
 
-## Expanding the ESLint configuration
+- React 19, TypeScript 6, Vite 8
+- Tailwind CSS v4 (`@tailwindcss/vite`)
+- React Router 7 (`createBrowserRouter` + `RouterProvider`)
+- TanStack Query 5
+- React Hook Form and Zod (installed, not used yet)
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Development
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+The dev server proxies `/api` to `http://localhost:3000` with the `/api` prefix rewritten away. Run the backend on port 3000 and start the frontend:
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+cd frontend
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Other scripts:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+npm run build     # tsc -b && vite build
+npm run lint      # eslint .
+npm run preview   # vite preview
 ```
+
+There is no `typecheck` or `test` script. Type-check with `npx tsc -b` (or rely on `npm run build`).

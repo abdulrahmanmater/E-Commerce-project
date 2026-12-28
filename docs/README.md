@@ -1,6 +1,6 @@
 # Documentation Index
 
-This directory is the working documentation set for the backend and the planned frontend. It was written after a source-level audit of the backend on 2026-12-27.
+This directory is the working documentation set for the backend and the React frontend in `frontend/`. It was written after a source-level audit of the backend on 2026-12-27 and updated on 2026-12-28 to reflect the current frontend implementation.
 
 ## Documents
 
@@ -11,9 +11,9 @@ This directory is the working documentation set for the backend and the planned 
 | [DATABASE.md](./DATABASE.md) | Tables, enums, relationships, constraints, transactions, and schema drift. |
 | [AUTH_AND_AUTHORIZATION.md](./AUTH_AND_AUTHORIZATION.md) | JWT behavior, current-user flow, role matrix, ownership rules, and token limitations. |
 | [DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md) | Local setup, commands, verification, and change workflow. |
-| [FRONTEND_PLAN.md](./FRONTEND_PLAN.md) | Proposed pages, endpoint mapping, frontend architecture, and implementation roadmap. |
+| [FRONTEND_PLAN.md](./FRONTEND_PLAN.md) | Current frontend implementation, proposed pages, endpoint mapping, architecture, and roadmap. |
 | [DECISIONS.md](./DECISIONS.md) | Decision records for frontend and integration choices. |
-| [CURRENT_STATUS.md](./CURRENT_STATUS.md) | Implemented backend scope, missing functionality, and blockers. |
+| [CURRENT_STATUS.md](./CURRENT_STATUS.md) | Implemented backend and frontend scope, missing functionality, and blockers. |
 
 Agent-specific instructions live in:
 
@@ -36,8 +36,8 @@ The backend source is authoritative. If behavior changes, update the affected do
 ## Verification Snapshot
 
 - Backend type-check: `npx tsc --noEmit` passes.
-- Test suite: none configured.
-- Frontend: not scaffolded; `frontend/` currently contains only `AGENTS.md`.
+- Backend test suite: none configured.
+- Frontend: scaffolded Vite + React + TypeScript + Tailwind app; product listing with pagination (`/`) and product details (`/products/:productId`) implemented; authentication foundation implemented (`localStorage` token key `ecommerce_access_token`, JWT `exp` validation, session restore via `GET /users/me`, `AuthProvider`/`useAuth`, centralized `401` event, automatic Bearer injection in `apiRequest`). Login/Register pages, route guards, role-based navigation, cart, checkout, orders, seller, and admin are not started. `npm run build` passes; no `typecheck` or test script.
 - Database dump: `database(v2).txt`; migration `001_add_soft_delete_and_token_version.sql` is empty.
 - Known drift: code filters `users.deleted_at`, but the dump does not define that column.
 

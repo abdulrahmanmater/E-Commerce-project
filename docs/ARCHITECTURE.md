@@ -4,7 +4,7 @@
 
 This repository contains a layered Express 5 + TypeScript backend backed by PostgreSQL. It uses `pg` directly with raw SQL, Zod for request validation, JWT for authentication, bcrypt for password hashing, and Paymob for card payments. There is no ORM and no dependency-injection container.
 
-The backend is intentionally independent from the planned React application in `frontend/`. The frontend consumes HTTP endpoints and must not import backend modules.
+The backend is intentionally independent from the React application in `frontend/` (Vite + React + TypeScript + Tailwind; public product catalog and authentication foundation implemented so far). The frontend consumes HTTP endpoints and must not import backend modules.
 
 ## Runtime Entry Points
 
@@ -238,7 +238,7 @@ There is no background job for reservation expiry. Expiry is checked lazily by p
 - The backend has no product image or category listing routes; `product_images` is unused.
 - The backend has no public store metadata endpoint and product detail omits `storeId`.
 - The backend has no refresh-token or token-revocation mechanism.
-- No CORS layer exists; browser clients need a proxy or a future CORS change.
+- No CORS layer exists; browser clients need a proxy (the frontend Vite dev proxy covers development) or a future CORS change.
 - No test suite or migration runner is configured.
 
 See `docs/CURRENT_STATUS.md` for the blocker list and `docs/FRONTEND_PLAN.md` for the frontend impact.
